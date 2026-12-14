@@ -102,10 +102,14 @@ except (json.JSONDecodeError, ValueError, KeyError):
     # one more try is cheaper than a lost solver run.
     results = ask_judge()
 assessment = {"variant": variant, "judge": judge_model, "assessmentResults": results}
+model_file = run_dir / "solver-model.json"
+if model_file.exists():
+    assessment["solverModel"] = json.loads(model_file.read_text())
 (run_dir / "assessment.json").write_text(json.dumps(assessment, indent=2) + "\n")
 earned = sum(item["score"] for item in results)
 maximum = sum(item["max_score"] for item in results)
-print(f"{scenario_dir.name} {run_dir.name}: {earned}/{maximum} ({100 * earned / maximum:.0f}%)")
+status = assessment.get("solverModel", {}).get("status", "unverified")
+print(f"[local {status}] {scenario_dir.name} {run_dir.name}: {earned}/{maximum} ({100 * earned / maximum:.0f}%)")
 for item in results:
     if item["score"] < item["max_score"]:
         print(f"  lost {item['name']}: {item['score']}/{item['max_score']} {item['reasoning']}")

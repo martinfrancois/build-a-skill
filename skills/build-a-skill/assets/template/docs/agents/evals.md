@@ -19,9 +19,9 @@ much the skill helps.
   with the reason, then rerun both variants.
 - Every with-skill result must reach 100 in every suite. Below 100, fix the skill and rerun that
   scenario. Do not move a failing scenario to another suite to hide it.
-- A number from `scripts/local_screen.sh` is a local screening result ([Local
-  screening](local-screening.md)): it decides placement and guides tuning, and is recorded as
-  local with its run count and range, never presented as a hosted result.
+- Keep [local screening](local-screening.md) results separate by solver revision and
+  report each run count and range. Use approved newer revisions for approximate tuning
+  only. Compare both arms on the same revision and verify final scores on Tessl.
 
 ### Scenario format
 

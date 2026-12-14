@@ -47,9 +47,8 @@ continue from it. A replay that never ran is not a replay.
 Hosted eval runs and the quality review cost credits (the template README's Credits section has
 the prices). Before the first one, ask the user which approach they want, in one question:
 
-- Screen locally first: `scripts/local_screen.sh` runs the same scenarios against the model
-  behind Tessl's default solver, for one to two cents a run, and hosted runs follow only for
-  what the screen says is ready. It saves credits and needs a DeepSeek API key.
+- Screen locally first with DeepSeek. Use the local results to pick the next hosted checks.
+  This saves Tessl credits and needs a DeepSeek API key.
 - Go straight to hosted Tessl runs.
 
 Follow their answer; if they already said which, do not ask again. Then go in this order and stop
@@ -77,11 +76,15 @@ earlier runs.
 
 ## The local screen
 
-Use it when the user chose it, or once Tessl blocks hosted runs. The template carries
-`scripts/local_screen.sh`: the same scenarios run on the user's machine against the model behind
-Tessl's default solver (DeepSeek V4.1 Flash through its Anthropic-compatible endpoint), one to
-two cents a run, graded by a Claude judge. It needs a DeepSeek API key in `~/deepseek-api-key`;
-if the file is missing, ask the user for one and stop.
+The template includes `scripts/local_screen.sh`. It needs a DeepSeek key in
+`~/deepseek-api-key` and a Claude login for the judge. Keep the key private.
+
+Before each run the script compares the full default from `tessl eval run --list-agents`
+with the revision behind `deepseek-flash`. A matching family name alone tells you too little.
+When the user has approved a newer revision, prefix both screening commands with
+`LOCAL_SCREEN_ALLOW_NEWER=1`. Keep that approval scoped to the task. Report the two
+revisions and label the results approximate. If the script stops, explain the mismatch or
+missing evidence. Use hosted runs when authorized and available.
 
 ```bash
 scripts/local_screen.sh -x -n 2 evals-reference/<scenario>            # baseline arm
@@ -95,7 +98,7 @@ scenario's `setup.sh` first when someone else wrote it.
 What keeps it close to Tessl, so leave each of these as the script sets them:
 
 - The solver is `claude -p --model deepseek-flash` with `ANTHROPIC_BASE_URL` set to
-  `https://api.deepseek.com/anthropic`, the same model Tessl names `deepseek-v4.1-flash`, in its
+  `https://api.deepseek.com/anthropic`. It runs in its
   own `CLAUDE_CONFIG_DIR` so neither login leaks into the other. Another model, endpoint, or the
   user's own Claude login measures something else.
 - The work directory gets what Tessl installs, in the same order: the scenario's fixtures, its
@@ -105,12 +108,9 @@ What keeps it close to Tessl, so leave each of these as the script sets them:
   only the files it wrote, as Tessl's judge does: a task that wants an answer in chat scores
   nothing on either, so every task names a file to write.
 
-How to read it: the baseline arm lands within about ten points of the hosted baseline, close
-enough to place a scenario. The skill arm of this kind of skill came out about ten points under
-the hosted run, so a local 90 can be a hosted 100; a hosted run decides the last points. When two
-runs of a scenario differ by more than ten points, run it four to six times before trusting a
-mean, since some scenarios flip between two outcomes. Read the `lost` lines, not only the totals,
-and tune the skill in its own words, never by copying a checklist line. Report the numbers as
+Compare the two arms only when their recorded solver revisions agree. Use approximate
+results to choose changes to try. Confirm suite placement and final scores on Tessl.
+Read the `lost` lines and tune the skill in its own words, never by copying a checklist line. Report the numbers as
 local screening results with run counts and ranges, never as hosted scores, and say which hosted
 runs are still owed. `docs/agents/local-screening.md` in the new repository has the full method.
 

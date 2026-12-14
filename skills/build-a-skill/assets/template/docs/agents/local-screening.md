@@ -2,23 +2,30 @@
 
 ## Scope
 
-Use this to run eval scenarios against the model behind Tessl's default solver on your own
-machine, for one to two cents a run. Use it when the user chose to screen locally before hosted
-runs ([Workflow](workflow.md) says when to ask), or when Tessl blocks hosted runs:
-`credits.blocked` is true in `tessl org usage --json`, or a run is refused with "run out of
-credits". Going over the monthly allowance is not a reason to switch; Tessl keeps accepting runs
-then (see [Credits](../../README.md#credits)). This page covers setup, the commands, how to read
-the output, and how to tune the skill against it. It does not replace hosted runs: benchmark
-claims, release-readiness claims, and the registry score still come from Tessl.
+Run the local screen when the user chooses it or when Tessl blocks hosted runs.
+Check availability as described in [Workflow](workflow.md). Use hosted results for
+benchmark claims, release decisions and the registry score.
 
-## Why This Works
+## Check the solver version
 
-Tessl's default solver is `deepseek-v4.1-flash`. DeepSeek's own API serves the same model as
-`deepseek-flash` and offers an Anthropic-compatible endpoint, so the `claude` CLI can drive it
-unchanged with two environment variables. Same model, same task, same files: that is why the
-baseline arm lands near Tessl's baseline arm. This repository has no comparison of its own until
-its first hosted run; once one exists, write both numbers next to each other in the suite's
-`NUMBERING.md`.
+Run `python3 scripts/check_screen_model.py` for a free check. The screen runs it
+automatically before each run, including the baseline. It reads Tessl's current
+default from `tessl eval run --list-agents` and the revision behind `deepseek-flash`
+from [DeepSeek's model page](https://api-docs.deepseek.com/quick_start/pricing/).
+The alias moves when DeepSeek rolls out a release. It does not pin that release.
+
+- **Matched** means both sources named the same dated revision at the start of the run.
+- **Approximate** requires the user's approval. Prefix each approved invocation with
+  `LOCAL_SCREEN_ALLOW_NEWER=1`. The script checks [DeepSeek's release dates](https://api-docs.deepseek.com/updates/)
+  and allows a newer revision of the same model. It still stops for an older version,
+  another model or an unknown mapping. If the check fails, report why and continue
+  authorized hosted checks when available.
+- **Unverified** marks older results without a model record.
+
+Each run saves both revisions and the status in `solver-model.json`. The judge copies
+them into `assessment.json`. Summaries separate each pair. Use the same pair across
+arms and repeat the earlier arm if the alias changed. Use approximate runs for tuning
+and verify placement with Tessl. Exclude unverified runs from comparisons.
 
 The harness differs from Tessl in three ways. The agent runs in Claude Code in restricted mode
 (no Bash, no web, file tools confined to the work directory, edits accepted, 40 turns); Tessl runs
@@ -68,7 +75,7 @@ scripts/local_screen.sh -x -m skill -n 2 -p 4 evals/*/ evals-reference/*/
 # more runs for a scenario whose two runs disagree
 scripts/local_screen.sh -x -n 4 -s 3 evals-reference/<scenario>  # runs 3 to 6
 
-# one line per scenario: run count, mean, min, max
+# one line per scenario and model pair, with the run count, mean, min and max
 scripts/local_screen.sh --summary
 scripts/local_screen.sh --summary -m skill
 ```
@@ -114,7 +121,7 @@ twenty minutes and under two dollars.
 
 ## Reading The Output
 
-Place scenarios by the baseline arm:
+For matched runs, use the baseline arm to estimate placement.
 
 | Baseline over the runs | Placement |
 | --- | --- |
@@ -146,8 +153,8 @@ and ranges. Do not present them as hosted evidence anywhere.
 3. Change the skill, then rerun the skill arm with `-n 3` on the scenarios that lost points and on
    a sample of regression scenarios, with `LOCAL_SCREEN_OUT` pointing to a fresh directory so the
    two versions can be compared side by side.
-4. Run the baseline arm again only when a scenario's task or criteria changed; the skill text does
-   not affect the baseline.
+4. Run a fresh baseline if either solver revision, the task or the criteria changed.
+   Edits to the skill alone leave the baseline valid.
 5. When every main scenario scores 100 with the skill locally, run the main suite on Tessl with
    both variants (`scripts/run_eval_suite.sh main`) as the hosted confirmation, and follow
    [Evals](evals.md) for what the hosted result must show before a release.

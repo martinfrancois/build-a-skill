@@ -141,12 +141,11 @@ scripts/run_eval_suite.sh regression
 scripts/run_eval_suite.sh reference 01-webhook-error-review
 ```
 
-### Screen locally for a cent a run
+### Screen locally
 
-To save Tessl credits, or when Tessl blocks hosted runs, run the same scenarios on your own
-machine against the model behind Tessl's default solver, DeepSeek V4.1 Flash. You need a DeepSeek
-API key in `~/deepseek-api-key` (see [Local screening](docs/agents/local-screening.md) for the
-setup):
+The local screen compares Tessl's current default with the revision behind DeepSeek Flash.
+It stops before spending credits if they differ. See [Local screening](docs/agents/local-screening.md)
+for setup, result labels and how to approve a newer revision for an approximate run.
 
 ```bash
 scripts/local_screen.sh -x -n 2 evals-reference/01-webhook-error-review            # without the skill
@@ -155,8 +154,7 @@ scripts/local_screen.sh --summary && scripts/local_screen.sh --summary -m skill
 ```
 
 `-x` runs each scenario's `setup.sh` on your machine with your account; read it first when
-someone else wrote the scenario. Local numbers predict the hosted result and decide where a
-scenario belongs; they are never hosted evidence.
+someone else wrote the scenario. Use local scores for tuning and confirm the result on Tessl.
 
 To decide where a scenario belongs after a run:
 

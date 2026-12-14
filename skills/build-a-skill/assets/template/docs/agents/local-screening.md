@@ -75,7 +75,7 @@ scripts/local_screen.sh -x -m skill -n 2 -p 4 evals/*/ evals-reference/*/
 # more runs for a scenario whose two runs disagree
 scripts/local_screen.sh -x -n 4 -s 3 evals-reference/<scenario>  # runs 3 to 6
 
-# one line per scenario and model pair, with the run count, mean, min and max
+# one line per scenario, solver pair, judge and scorer version
 scripts/local_screen.sh --summary
 scripts/local_screen.sh --summary -m skill
 ```
@@ -120,6 +120,38 @@ process waiting on the network. A full pass over fifty scenarios, two runs each,
 twenty minutes and under two dollars.
 
 ## Reading The Output
+
+The judge must return one grade per checklist item, in order, with the same name and
+maximum, a score between zero and that maximum, and a reason. A malformed reply triggers
+one retry. If both replies fail validation, grading stops without writing a new assessment.
+
+Each run rounds its percentage down. For example, 79 out of 80 displays as 98%.
+The summary averages the displayed percentages, so 99% and 100% give a mean of 99.5%.
+Each assessment records the judge and `scorerVersion`. The summary separates these
+groups and labels older assessments without a version as `legacy`. It reports malformed
+assessments and excludes them from the totals. Legacy scores lack a check against the
+original checklist. Regrade them before comparing runs. Including the final
+message adds `+message` to the version. Compare runs within a group.
+
+### Regrade a saved run
+
+Use the same task, criteria and solver files. Run this from the repository root after
+setting `scenario` to the original scenario directory. Select the arm and run number
+you want to regrade. This spends one judge call plus a retry for a malformed reply.
+Before calling the judge, the script saves any previous assessment as
+`assessment.previous-<id>.json`. Each backup has a unique name. The summary reads
+only `assessment.json`, so a failed regrade leaves the run out of the summary.
+Regrading leaves the solver output intact.
+
+```bash
+scenario='evals-reference/<scenario>'
+mode=baseline
+run="${LOCAL_SCREEN_OUT:-.local-screen}/$mode/${scenario##*/}/run-1"
+python3 scripts/local_screen_judge.py "$scenario" "$run" "${LOCAL_SCREEN_JUDGE:-haiku}" "$mode"
+scripts/local_screen.sh --summary -m "$mode"
+```
+
+### Estimate placement
 
 For matched runs, use the baseline arm to estimate placement.
 

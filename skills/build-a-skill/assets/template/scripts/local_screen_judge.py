@@ -15,11 +15,81 @@ agent wrote, as Tessl's judge does; set LOCAL_SCREEN_JUDGE_MESSAGE=1 to add the 
 message.
 """
 import json
+import math
 import os
 import subprocess
 import sys
 import tempfile
+from collections import defaultdict
+from decimal import Decimal
 from pathlib import Path
+from uuid import uuid4
+
+# Bump this when changing the grading instructions or scoring rules.
+SCORER_VERSION = "1"
+
+
+def validate_grades(results, expected=None):
+    if not isinstance(results, list) or not results:
+        raise ValueError("a nonempty list of grades is required")
+    if expected is not None and len(results) != len(expected):
+        raise ValueError(f"expected {len(expected)} grades")
+    names = set()
+    for index, grade in enumerate(results, 1):
+        if not isinstance(grade, dict):
+            raise ValueError(f"invalid grade at position {index}")
+        name = grade.get("name")
+        if not isinstance(name, str) or not name.strip() or name in names:
+            raise ValueError(f"invalid criterion name at position {index}")
+        names.add(name)
+        maximum = grade.get("max_score")
+        if type(maximum) not in (int, float) or not 0 < maximum < math.inf:
+            raise ValueError(f"invalid max_score for criterion {index}")
+        if expected is not None:
+            criterion = expected[index - 1]
+            if name != criterion["name"] or maximum != criterion["max_score"]:
+                raise ValueError(f"wrong name or max_score for criterion {index}")
+        score = grade.get("score")
+        if type(score) not in (int, float) or not 0 <= score <= maximum:
+            raise ValueError(f"invalid score for criterion {index}")
+        if not isinstance(grade.get("reasoning"), str) or not grade["reasoning"].strip():
+            raise ValueError(f"missing reasoning for criterion {index}")
+
+
+def totals(results):
+    # Binary floating point can move a whole percentage just below the floor.
+    earned = sum(Decimal(str(item["score"])) for item in results)
+    maximum = sum(Decimal(str(item["max_score"])) for item in results)
+    return earned, maximum, int(100 * earned // maximum)
+
+
+def summarize(out):
+    groups = defaultdict(list)
+    for path in sorted(out.glob("*/run-*/assessment.json")):
+        try:
+            saved = json.loads(path.read_text())
+            if not isinstance(saved, dict) or not isinstance(saved.get("solverModel", {}), dict):
+                raise ValueError("invalid assessment or model metadata")
+            results = saved.get("assessmentResults")
+            validate_grades(results)
+            model = saved.get("solverModel", {})
+            key = (path.parent.parent.name, model.get("status", "unverified"),
+                   model.get("deepseek", "?"), model.get("tessl", "?"),
+                   saved.get("judge", "unknown"), saved.get("scorerVersion", "legacy"))
+            if not all(isinstance(field, str) for field in key):
+                raise ValueError("invalid model or scorer metadata")
+            groups[key].append(totals(results)[2])
+        except (OSError, ValueError) as error:
+            print(f"Skipping {path}: {error}", file=sys.stderr)
+    for (name, status, local, hosted, judge, version), scores in groups.items():
+        mean = str(sum(scores) / len(scores)).removesuffix(".0")
+        print(f"{name}\tlocal {status}\t{local} vs {hosted}\tjudge={judge}\tscorer={version}"
+              f"\truns={len(scores)}\tmean={mean}\tmin={min(scores)}\tmax={max(scores)}")
+
+
+if sys.argv[1] == "--summary":
+    summarize(Path(sys.argv[2]))
+    sys.exit(0)
 
 scenario_dir = Path(sys.argv[1]).resolve()
 run_dir = Path(sys.argv[2]).resolve()
@@ -46,10 +116,18 @@ for path in sorted(work.rglob("*")):
 artifacts = "\n\n".join(files) or "(no files written)"
 # Tessl's judge grades only the files the agent wrote; it never sees the final message. Match
 # that by default, and include the message only when LOCAL_SCREEN_JUDGE_MESSAGE=1.
-final_message = str(solver.get("result", "")) if os.environ.get("LOCAL_SCREEN_JUDGE_MESSAGE") == "1" else "(not shown to the judge; grade the files)"
+include_message = os.environ.get("LOCAL_SCREEN_JUDGE_MESSAGE") == "1"
+final_message = str(solver.get("result", "")) if include_message else "(not shown to the judge; grade the files)"
 if secret:
     final_message = final_message.replace(secret, "[redacted]")
-checklist = json.dumps(criteria["checklist"], indent=2)
+items = criteria.get("checklist")
+if not isinstance(items, list) or not items:
+    sys.exit("criteria.json needs a nonempty checklist")
+for index, item in enumerate(items, 1):
+    if (not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"].strip()
+            or type(item.get("max_score")) is not int or item["max_score"] <= 0):
+        sys.exit(f"criterion {index} needs a name and positive integer max_score")
+checklist = json.dumps(items, indent=2)
 prompt = f"""You are grading an AI coding agent's solution against a weighted checklist.
 Score each checklist item from 0 to its max_score. Be strict: award full points only
 when the description is clearly met by the artifacts. Partial credit is allowed.
@@ -86,30 +164,47 @@ def ask_judge() -> list:
         )
     if out.returncode != 0:
         sys.exit(f"judge failed: {out.stderr[-500:]}")
-    text = json.loads(out.stdout)["result"].strip()
+    response = json.loads(out.stdout)
+    if not isinstance(response, dict) or not isinstance(response.get("result"), str) or response.get("is_error"):
+        raise ValueError("missing judge result")
+    text = response["result"].strip()
     if text.startswith("```"):
-        text = text.split("\n", 1)[1].rsplit("```", 1)[0]
+        opening, _, body = text.partition("\n")
+        if opening.strip().lower() not in ("```", "```json") or not body.endswith("```"):
+            raise ValueError("invalid JSON fence")
+        text = body[:-3]
     results = json.loads(text)
-    if not isinstance(results, list) or any(not {"name", "score", "max_score"} <= set(item) for item in results):
-        raise ValueError("judge reply is not a list of scored items")
-    return results
+    validate_grades(results, items)
+    return [{key: grade[key] for key in ("name", "max_score", "score", "reasoning")} for grade in results]
 
 
-try:
-    results = ask_judge()
-except (json.JSONDecodeError, ValueError, KeyError):
-    # The judge sometimes leaves an unescaped quote inside a reasoning string or drops a field;
-    # one more try is cheaper than a lost solver run.
-    results = ask_judge()
-assessment = {"variant": variant, "judge": judge_model, "assessmentResults": results}
+assessment_path = run_dir / "assessment.json"
+if assessment_path.exists():
+    previous = run_dir / f"assessment.previous-{uuid4().hex}.json"
+    assessment_path.rename(previous)
+    print(f"Saved the previous assessment in {previous}", file=sys.stderr)
+
+for attempt in range(2):
+    try:
+        results = ask_judge()
+        break
+    except ValueError as error:
+        if attempt:
+            sys.exit(f"invalid judge reply after two attempts: {error}")
+
+assessment = {
+    "variant": variant,
+    "judge": judge_model,
+    "scorerVersion": SCORER_VERSION + ("+message" if include_message else ""),
+    "assessmentResults": results,
+}
 model_file = run_dir / "solver-model.json"
 if model_file.exists():
     assessment["solverModel"] = json.loads(model_file.read_text())
-(run_dir / "assessment.json").write_text(json.dumps(assessment, indent=2) + "\n")
-earned = sum(item["score"] for item in results)
-maximum = sum(item["max_score"] for item in results)
+assessment_path.write_text(json.dumps(assessment, indent=2) + "\n")
+earned, maximum, percent = totals(results)
 status = assessment.get("solverModel", {}).get("status", "unverified")
-print(f"[local {status}] {scenario_dir.name} {run_dir.name}: {earned}/{maximum} ({100 * earned / maximum:.0f}%)")
+print(f"[local {status}] {scenario_dir.name} {run_dir.name}: {earned}/{maximum} ({percent}%)")
 for item in results:
     if item["score"] < item["max_score"]:
         print(f"  lost {item['name']}: {item['score']}/{item['max_score']} {item['reasoning']}")

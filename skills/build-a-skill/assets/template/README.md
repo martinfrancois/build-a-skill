@@ -156,6 +156,14 @@ scripts/local_screen.sh --summary && scripts/local_screen.sh --summary -m skill
 `-x` runs each scenario's `setup.sh` on your machine with your account; read it first when
 someone else wrote the scenario. Use local scores for tuning and confirm the result on Tessl.
 
+To see how a criteria edit or a new judge grades the solutions of an earlier hosted run, regrade
+them locally. This spends no Tessl credits. See
+[Local screening](docs/agents/local-screening.md#replay-a-hosted-run) for when to use it.
+
+```bash
+python3 scripts/replay_hosted.py <run-id> --scenario 01-webhook-error-review
+```
+
 To decide where a scenario belongs after a run:
 
 ```bash

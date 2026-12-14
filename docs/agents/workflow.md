@@ -28,7 +28,9 @@ Changing the `build-a-skill` skill, its references, or the template it copies.
   explicit approval, and keep its approximate results separate in both arms.
 - Use the scorer model from a saved Tessl run when available. Honor an explicit judge
   override. Record what the CLI reports and keep uncertain results separate. Disable
-  tools for grading and keep the hosted solutions out of the grading prompt.
+  tools for grading. In ordinary local screening, keep the hosted solutions out of the
+  grading prompt. A replay grades the files of the hosted solution it replays and withholds
+  that solution's hosted grade.
 - Local checks before committing, all free:
 
   ```bash

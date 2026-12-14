@@ -146,8 +146,9 @@ What one run does:
    matches Tessl's judge grading the files as written.
 3. Calls `scripts/local_screen_judge.py`, which sends the task, the checklist from `criteria.json`,
    and every file in the work directory to the judge: the installed fixture files and the files
-   the agent wrote. It skips symlinks, `.class` files, anything under `.claude/` or `.git/`,
-   files named `CLAUDE.md`, and files over 60,000 bytes, and redacts the API key if the agent
+   the agent wrote. It skips symlinks, `.class` files, anything under `.claude/` or `.git/`
+   inside the work directory, the work directory's own `CLAUDE.md` (the harness's copy of the
+   rules), and files over 60,000 bytes, and redacts the API key if the agent
    copied it anywhere. The judge runs in an empty directory with tools, MCP servers,
    slash commands and auto-memory disabled. It uses `--setting-sources local` to keep
    your settings out of grading. It uses your regular Claude login and saves

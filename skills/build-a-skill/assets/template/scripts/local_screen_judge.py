@@ -256,14 +256,19 @@ if sys.argv[1] == "--hosted-judges":
 
 scenario_dir = Path(sys.argv[1]).resolve()
 run_dir = Path(sys.argv[2]).resolve()
-judge_model = select_judge(sys.argv[3] if len(sys.argv) > 3 else "")
-variant = sys.argv[4] if len(sys.argv) > 4 else "local"
-criteria = json.loads((scenario_dir / "criteria.json").read_text())
-task = (scenario_dir / "task.md").read_text()
 try:
     solver = read_solver(run_dir)
 except (OSError, ValueError) as error:
     sys.exit(f"Skipping judge: {error}")
+# Every later step can fail. Retire the previous grade first so a failed regrade never leaves
+# it counting in the summary.
+assessment_path = run_dir / "assessment.json"
+if assessment_path.exists():
+    previous = run_dir / f"assessment.previous-{uuid4().hex}.json"
+    assessment_path.rename(previous)
+    print(f"Saved the previous assessment in {previous}", file=sys.stderr)
+judge_model = select_judge(sys.argv[3] if len(sys.argv) > 3 else "")
+variant = sys.argv[4] if len(sys.argv) > 4 else "local"
 work = run_dir / "work"
 key_file = Path(os.environ.get("DEEPSEEK_API_KEY_FILE", Path.home() / "deepseek-api-key"))
 secret = key_file.read_text().strip() if key_file.is_file() else ""
@@ -286,6 +291,8 @@ include_message = os.environ.get("LOCAL_SCREEN_JUDGE_MESSAGE") == "1"
 final_message = str(solver.get("result", "")) if include_message else "(not shown to the judge; grade the files)"
 if secret:
     final_message = final_message.replace(secret, "[redacted]")
+criteria = json.loads((scenario_dir / "criteria.json").read_text())
+task = (scenario_dir / "task.md").read_text()
 items = criteria.get("checklist")
 if not isinstance(items, list) or not items:
     sys.exit("criteria.json needs a nonempty checklist")
@@ -347,12 +354,6 @@ def ask_judge() -> tuple:
     models = sorted(name for name in usage if MODEL_ID.fullmatch(name)) if isinstance(usage, dict) else []
     return grades, reported_judge(judge_model, usage), models
 
-
-assessment_path = run_dir / "assessment.json"
-if assessment_path.exists():
-    previous = run_dir / f"assessment.previous-{uuid4().hex}.json"
-    assessment_path.rename(previous)
-    print(f"Saved the previous assessment in {previous}", file=sys.stderr)
 
 for attempt in range(2):
     try:

@@ -27,19 +27,50 @@ them into `assessment.json`. Summaries separate each pair. Use the same pair acr
 arms and repeat the earlier arm if the alias changed. Use approximate runs for tuning
 and verify placement with Tessl. Exclude unverified runs from comparisons.
 
-The harness differs from Tessl in three ways. The agent runs in Claude Code in restricted mode
-(no Bash, no web, file tools confined to the work directory, edits accepted, 40 turns); Tessl runs
-its own harness. The grader is Claude
-Haiku with the scenario's `criteria.json` in the prompt; Tessl grades with its own judge. The
-skill mode copies the one skill under `skills/` into `.claude/skills/` and tells the agent to use it; Tessl's
-with-context arm installs the plugin. Expect a few points of drift per scenario on Tessl, in both
-directions.
+## Select and check the judge
+
+When you have a recent hosted run for the same suite, use its recorded judge.
+Save the JSON outside the work directory. Only the scorer ID goes to the judge.
+
+```bash
+mkdir -p .local-screen
+tessl eval view "$run_id" --json > .local-screen/tessl-run.json
+export LOCAL_SCREEN_TESSL_RUN="$PWD/.local-screen/tessl-run.json"
+python3 scripts/local_screen_judge.py --judge-model
+```
+
+The last command prints the requested model without running the judge. An explicit
+`LOCAL_SCREEN_JUDGE` takes priority. Otherwise the script reads
+`assessmentMetadata.scorerModel` across the saved solutions. If the file is unreadable
+or the solutions have no scorer or several different scorers, the screen stops before
+the solver runs. Any scored solution missing its scorer also requires an explicit
+override, even if other solutions name a judge. With neither variable set, it requests `claude-sonnet-5-5`, a scorer
+observed on Tessl. Tessl can change models. Check a fresh run when available.
+
+The summary groups scores by the requested judge, the model reported in the Claude
+CLI's `modelUsage` and the evidence for it. The `models` column lists the reported
+IDs, so ambiguous calls stay separate from runs with no usage data. The `judge-status`
+column distinguishes five cases.
+
+- `reported` means the CLI named only the requested model.
+- `primary` means the CLI named the requested model and smaller calls. Combined extra
+  usage was at most 10% of the requested model's output tokens and cost wherever
+  those measures were available. This is an estimate.
+- `different` means the CLI named only a different model. Check the requested ID and
+  account access before comparing runs.
+- `unknown` means usage was missing or ambiguous.
+- `unrecorded` marks results from older scripts.
+
+Keep runs with different evidence separate. Even when both model names agree, local
+scores are estimates. Claude Code runs the solver with restricted tools and installs
+the skill in the work directory. Tessl controls the hosted environment, grading
+instructions and plugin installation.
 
 ## Setup
 
-1. Create an API key at <https://platform.deepseek.com/> and add credit. A run costs one to two US
-   cents. DeepSeek halves the price in its off-peak window; the current window is on
-   <https://api-docs.deepseek.com/quick_start/pricing/>.
+1. Create an API key at <https://platform.deepseek.com/> and add credit.
+   Check [DeepSeek pricing](https://api-docs.deepseek.com/quick_start/pricing/)
+   and the selected judge's cost before starting a large batch.
 2. Store the key alone, with no comment line and no trailing text, in `~/deepseek-api-key` and
    make it private:
 
@@ -53,8 +84,7 @@ directions.
    account that will pay for the judge calls. The judge reads no user settings, so a login that
    lives only in `~/.claude/settings.json` (an `apiKeyHelper`, or an `env` block with
    `ANTHROPIC_API_KEY` or a provider's variables) does not reach it; export those variables in
-   the shell instead. The judge defaults to Haiku; set `LOCAL_SCREEN_JUDGE` to pick another
-   model.
+   the shell instead. Check access to the requested judge before screening.
 4. Leave `CLAUDECODE` and every other Claude Code variable alone. The scripts isolate the solver
    with its own `CLAUDE_CONFIG_DIR` under the output directory, so the DeepSeek key never touches
    the regular Claude login and the regular login never leaks into the solver.
@@ -106,18 +136,17 @@ What one run does:
    and every file in the work directory to the judge: the installed fixture files and the files
    the agent wrote. It skips symlinks, `.class` files, anything under `.claude/` or `.git/`,
    files named `CLAUDE.md`, and files over 60,000 bytes, and redacts the API key if the agent
-   copied it anywhere. The judge runs from an empty directory with `--setting-sources local` and
-   auto-memory off, so your own `CLAUDE.md`, the project's, and your saved memories stay out of
-   the grading, as they stay out of Tessl's; it still uses your regular Claude login. It saves
+   copied it anywhere. The judge runs in an empty directory with tools, MCP servers,
+   slash commands and auto-memory disabled. It uses `--setting-sources local` to keep
+   your settings out of grading. It uses your regular Claude login and saves
    the item scores as `assessment.json` in the same shape as one Tessl solution. The agent's
    final message is left out, because Tessl's judge grades only the files: a task that asks for
    an explanation is only satisfied by an explanation in a file. Set
    `LOCAL_SCREEN_JUDGE_MESSAGE=1` to include the message when comparing with an older run. The
    console shows the total and one `lost` line per item that lost points, with the judge's reason.
 
-Six parallel runs are fine on an ordinary developer machine; each solver run is one `claude`
-process waiting on the network. A full pass over fifty scenarios, two runs each, takes about
-twenty minutes and under two dollars.
+Start with a small batch. Check usage and available memory before increasing parallelism
+with `-p`. Solver and judge calls use separate accounts by default.
 
 ## Reading The Output
 
@@ -147,7 +176,7 @@ Regrading leaves the solver output intact.
 scenario='evals-reference/<scenario>'
 mode=baseline
 run="${LOCAL_SCREEN_OUT:-.local-screen}/$mode/${scenario##*/}/run-1"
-python3 scripts/local_screen_judge.py "$scenario" "$run" "${LOCAL_SCREEN_JUDGE:-haiku}" "$mode"
+python3 scripts/local_screen_judge.py "$scenario" "$run" "" "$mode"
 scripts/local_screen.sh --summary -m "$mode"
 ```
 

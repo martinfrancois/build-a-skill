@@ -26,6 +26,9 @@ Changing the `build-a-skill` skill, its references, or the template it copies.
 - Check Tessl's dated solver revision against DeepSeek's current alias before local runs.
   Require a match by default. Only use a verified newer revision of the same model with
   explicit approval, and keep its approximate results separate in both arms.
+- Use the scorer model from a saved Tessl run when available. Honor an explicit judge
+  override. Record what the CLI reports and keep uncertain results separate. Disable
+  tools for grading and keep the hosted solutions out of the grading prompt.
 - Local checks before committing, all free:
 
   ```bash

@@ -178,8 +178,32 @@ class LocalJudgeTest(unittest.TestCase):
             with self.subTest(points=points):
                 self.grade(reply([GRADES[0], {**GRADES[1], "score": points - 1}]))
                 self.assertIn(f"{points}/80 ({percent}%)", self.console.getvalue())
+                self.assertEqual(json.loads(self.assessment.read_text())["score"], percent)
                 summary = self.summary()
                 self.assertIn(f"mean={percent}\tmin={percent}\tmax={percent}", summary)
+
+    def test_percentage_truncates_the_float_product_as_tessl_does(self):
+        (self.root / "criteria.json").write_text(json.dumps({"checklist": [{"name": "Only", "max_score": 100}]}))
+        self.grade(reply([{"name": "Only", "max_score": 100, "score": 58, "reasoning": "Example."}]))
+        self.assertIn("58/100 (57%)", self.console.getvalue())
+        self.assertIn("mean=57\tmin=57\tmax=57", self.summary())
+
+    def test_summary_keeps_the_floored_percentage_of_older_scorer_versions(self):
+        # Versions before 3 floored the exact quotient, so 58/100 stays 58 under their label.
+        grades = [{"name": "Only", "max_score": 100, "score": 58, "reasoning": "Example."}]
+        expected = {"legacy": 58, "1": 58, "2": 58, "2+message": 58, "3": 57, "3+message": 57}
+        for number, version in enumerate(expected, 1):
+            path = self.run_dir.parent / f"run-{number}"
+            path.mkdir(exist_ok=True)
+            data = {"assessmentResults": grades}
+            if version != "legacy":
+                data["scorerVersion"] = version
+            (path / "assessment.json").write_text(json.dumps(data))
+        lines = self.summary().splitlines()
+        for version, percent in expected.items():
+            with self.subTest(version=version):
+                [line] = [line for line in lines if f"\tscorer={version}\t" in line]
+                self.assertIn(f"\tmean={percent}\tmin={percent}\tmax={percent}", line)
 
     def test_summary_and_judge_agree_at_a_fractional_boundary(self):
         points = [14.8, 15, 15, 10, 14.6, 14.6, 10, 4]

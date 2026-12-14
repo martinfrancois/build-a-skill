@@ -31,6 +31,9 @@ skill_dirs=("$repo"/skills/*/)
 skill_name="$(basename "${skill_dirs[0]}")"
 out_root="${LOCAL_SCREEN_OUT:-$repo/.local-screen}"
 key_file="${DEEPSEEK_API_KEY_FILE:-$HOME/deepseek-api-key}"
+# The solver changes directories before it writes its output and reads the key.
+[[ "$out_root" = /* ]] || out_root="$PWD/$out_root"
+[[ "$key_file" = /* ]] || key_file="$PWD/$key_file"
 runs=2; par=3; mode=baseline; start=1; summary=0; run_setup=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -149,7 +152,7 @@ install_scenario_files() {
 }
 
 solve_one() {
-  local scenario_dir="$1" i="$2" name run_dir work prompt solver_model
+  local scenario_dir="$1" i="$2" name run_dir work prompt solver_model solver_exit=0
   scenario_dir="$(cd "$scenario_dir" && pwd -P)"
   name="$(basename "$scenario_dir")"
   run_dir="$out/$name/run-$i"
@@ -168,15 +171,22 @@ solve_one() {
 $prompt"
   fi
   echo "[$name] run $i ($mode)"
+  # An interrupted worker must not leave an apparently successful attempt.
+  printf 'pending\n' > "$run_dir/solver.exit" || return 1
   (
-    cd "$work"
+    cd "$work" || exit 1
     CLAUDE_CONFIG_DIR="$cfg" \
     ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic \
     ANTHROPIC_API_KEY="$(cat "$key_file")" \
     timeout 900 claude -p --model deepseek-flash --output-format json \
       --restricted --permission-mode acceptEdits --permission-prompts none --max-turns 40 \
-      "$prompt" > "$run_dir/solver.json" 2> "$run_dir/solver.err" || echo "[$name] run $i: solver exit $?"
-  )
+      "$prompt" > "$run_dir/solver.json" 2>/dev/null
+  ) || solver_exit=$?
+  printf '%s\n' "$solver_exit" > "$run_dir/solver.exit" || return 1
+  if [ "$solver_exit" -ne 0 ]; then
+    echo "[$name] run $i: solver exited with status $solver_exit, skipping judge" >&2
+    return 1
+  fi
   DEEPSEEK_API_KEY_FILE="$key_file" python3 "$repo/scripts/local_screen_judge.py" \
     "$scenario_dir" "$run_dir" "$judge_model" "$mode"
 }

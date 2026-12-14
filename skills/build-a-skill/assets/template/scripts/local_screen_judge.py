@@ -8,6 +8,7 @@ can be rerun on its own to re-grade a run with another judge model:
     local_screen_judge.py <scenario-dir> <run-dir> [judge-model] [variant-label]
 
 Omit the model or pass an empty string to select it from the environment or the default.
+`--hosted-judges REPORT` prints the judges a saved Tessl run used, comma-separated.
 
 The DeepSeek key named by DEEPSEEK_API_KEY_FILE (default ~/deepseek-api-key) is
 replaced with [redacted] in everything sent to the judge. The judge sees the files the
@@ -36,28 +37,73 @@ DEFAULT_JUDGE = "claude-sonnet-5-5"
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:_/@+-]*(?:\[1m\])?")
 
 
+def entries_by_solution(run_metadata):
+    # Each metadata entry names its solution in a run ID like .../solve/<solution>/...
+    entries = defaultdict(list)
+    for entry in run_metadata:
+        solution = re.search(r"/solve/([^/]+)/", entry["runId"])
+        if solution:
+            entries[solution[1]].append(entry)
+    return entries
+
+
+def recorded_judges(entries):
+    # Tessl reports name the judge only in each solution's "score" task, as recipe-runner-<model>.
+    return {task["model"].removeprefix("recipe-runner-") for entry in entries for task in entry["metrics"]["tasks"]
+            if task.get("name") == "score" and task.get("model")}
+
+
+def scored(row):
+    return bool(row.get("assessmentResults")) or row.get("score") is not None
+
+
+def scored_judges(solution, entries):
+    """Yield the judges recorded for each scored row of one solution group."""
+    # A group's id is also one run's solution ID: the group row and that run are one solution,
+    # so they share their evidence. A group-level scorerModel covers every run.
+    shared = {(solution.get("assessmentMetadata") or {}).get("scorerModel")} - {None}
+    runs = list(enumerate(solution.get("runs") or []))
+    # Rows without an ID get a number, which no solution ID string can equal.
+    rows = [(solution.get("id") or -1, solution)] + [(run.get("solutionId") or index, run) for index, run in runs]
+    evidence = defaultdict(set)
+    for key, run in rows[1:]:
+        metadata = run.get("assessmentMetadata") or {}
+        evidence[key] |= {run.get("scorerModel"), metadata.get("scorerModel")} - {None}
+    # Only scored rows count: the judge of an unscored run graded nothing in the report. Its
+    # metadata is never read, since it may lack the score task altogether.
+    for key, row in rows:
+        if scored(row):
+            yield shared | evidence[key] | recorded_judges(entries.get(key, []))
+
+
+def hosted_judges(source):
+    """Return the judge models that graded the scored solutions of a saved Tessl run."""
+    try:
+        attributes = json.loads(Path(source).read_text())["data"]["attributes"]
+        entries = entries_by_solution(attributes.get("runMetadata") or [])
+        models, missing = set(), False
+        for scenario in attributes["scenarios"]:
+            for solution in scenario["solutions"]:
+                for judges in scored_judges(solution, entries):
+                    missing = missing or not judges
+                    models |= judges
+    except (OSError, ValueError, KeyError, AttributeError, TypeError) as error:
+        raise ValueError(f"Cannot read the Tessl run: {error}") from error
+    if missing:
+        raise ValueError("A scored solution has no recorded judge")
+    return models
+
+
 def select_judge(override=""):
     model = override or os.environ.get("LOCAL_SCREEN_JUDGE")
     source = os.environ.get("LOCAL_SCREEN_TESSL_RUN")
     if not model and source:
         try:
-            scenarios = json.loads(Path(source).read_text())["data"]["attributes"]["scenarios"]
-            models = set()
-            for scenario in scenarios:
-                for solution in scenario["solutions"]:
-                    judge = (solution.get("assessmentMetadata") or {}).get("scorerModel")
-                    runs = solution.get("runs") or []
-                    if judge is not None:
-                        models.add(judge)
-                    elif any(row.get("assessmentResults") or row.get("score") is not None for row in [solution, *runs]):
-                        sys.exit("A scored solution has no scorerModel. Choose a judge with LOCAL_SCREEN_JUDGE.")
-                    for run in runs:
-                        metadata = run.get("assessmentMetadata") or {}
-                        models.update({run.get("scorerModel"), metadata.get("scorerModel")} - {None})
-        except (OSError, ValueError, KeyError, AttributeError, TypeError) as error:
-            sys.exit(f"Cannot read LOCAL_SCREEN_TESSL_RUN: {error}")
+            models = hosted_judges(source)
+        except ValueError as error:
+            sys.exit(f"{error}. Choose a judge with LOCAL_SCREEN_JUDGE.")
         if len(models) != 1:
-            sys.exit("Expected one scorerModel in the Tessl run. Choose a judge with LOCAL_SCREEN_JUDGE.")
+            sys.exit("Expected one judge model in the Tessl run. Choose a judge with LOCAL_SCREEN_JUDGE.")
         model = models.pop()
     elif not model:
         return DEFAULT_JUDGE
@@ -199,6 +245,13 @@ if sys.argv[1] == "--summary":
 
 if sys.argv[1] == "--judge-model":
     print(select_judge())
+    sys.exit(0)
+
+if sys.argv[1] == "--hosted-judges":
+    try:
+        print(",".join(sorted(hosted_judges(sys.argv[2]))))
+    except ValueError as error:
+        sys.exit(str(error))
     sys.exit(0)
 
 scenario_dir = Path(sys.argv[1]).resolve()

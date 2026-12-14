@@ -44,12 +44,14 @@ def select_judge(override=""):
             for scenario in scenarios:
                 for solution in scenario["solutions"]:
                     judge = (solution.get("assessmentMetadata") or {}).get("scorerModel")
+                    runs = solution.get("runs") or []
                     if judge is not None:
                         models.add(judge)
-                        continue
-                    records = [solution, *(solution.get("runs") or [])]
-                    if any(row.get("assessmentResults") or row.get("score") is not None for row in records):
+                    elif any(row.get("assessmentResults") or row.get("score") is not None for row in [solution, *runs]):
                         sys.exit("A scored solution has no scorerModel. Choose a judge with LOCAL_SCREEN_JUDGE.")
+                    for run in runs:
+                        metadata = run.get("assessmentMetadata") or {}
+                        models.update({run.get("scorerModel"), metadata.get("scorerModel")} - {None})
         except (OSError, ValueError, KeyError, AttributeError, TypeError) as error:
             sys.exit(f"Cannot read LOCAL_SCREEN_TESSL_RUN: {error}")
         if len(models) != 1:

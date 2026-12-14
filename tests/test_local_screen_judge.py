@@ -109,7 +109,11 @@ class LocalJudgeTest(unittest.TestCase):
                 self.assertFalse((self.root / "claude-config").exists())
 
     def test_mixed_run_with_a_missing_scorer_requires_override(self):
-        for scored in ({"assessmentResults": GRADES}, {"score": 0}, {"runs": [{"score": 0}]}):
+        for scored in (
+            {"assessmentResults": GRADES}, {"score": 0}, {"runs": [{"score": 0}]},
+            {"score": 0, "scorerModel": "claude-sonnet-5-5"},
+            {"runs": [{"score": 0, "assessmentMetadata": {"scorerModel": "claude-sonnet-5-5"}}]},
+        ):
             with self.subTest(scored=scored):
                 source = Path(self.saved_run("claude-sonnet-5-5"))
                 data = json.loads(source.read_text())
@@ -122,6 +126,27 @@ class LocalJudgeTest(unittest.TestCase):
                     with patch.dict(os.environ, {"LOCAL_SCREEN_JUDGE": "haiku"}):
                         self.grade(reply(GRADES))
                     self.assertEqual(json.loads(self.assessment.read_text())["judge"], "haiku")
+
+    def test_nested_runs_inherit_the_solution_judge_and_flag_conflicts(self):
+        model = "claude-sonnet-5-5"
+        source = Path(self.saved_run(model))
+        data = json.loads(source.read_text())
+        solution = data["data"]["attributes"]["scenarios"][0]["solutions"][0]
+        solution["runs"] = [{"score": 0}, {"assessmentMetadata": {"scorerModel": model}}]
+        source.write_text(json.dumps(data))
+        with patch.dict(os.environ, {"LOCAL_SCREEN_TESSL_RUN": str(source)}):
+            self.grade(reply(GRADES))
+            self.assertEqual(json.loads(self.assessment.read_text())["judge"], model)
+            for nested in ({"assessmentMetadata": {"scorerModel": "other"}}, {"scorerModel": "other"}):
+                with self.subTest(nested=nested):
+                    solution["runs"][-1] = nested
+                    source.write_text(json.dumps(data))
+                    with self.assertRaisesRegex(SystemExit, "LOCAL_SCREEN_JUDGE"):
+                        self.grade()
+                    self.judge.assert_not_called()
+                    with patch.dict(os.environ, {"LOCAL_SCREEN_JUDGE": "chosen"}):
+                        self.grade(reply(GRADES))
+                    self.assertEqual(json.loads(self.assessment.read_text())["judge"], "chosen")
 
     def test_usage_evidence_stays_separate_in_summaries(self):
         model = "claude-sonnet-5-5"

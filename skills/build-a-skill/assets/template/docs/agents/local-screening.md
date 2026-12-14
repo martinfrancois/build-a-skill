@@ -44,8 +44,11 @@ The last command prints the requested model without running the judge. An explic
 `assessmentMetadata.scorerModel` across the saved solutions. If the file is unreadable
 or the solutions have no scorer or several different scorers, the screen stops before
 the solver runs. Any scored solution missing its scorer also requires an explicit
-override, even if other solutions name a judge. With neither variable set, it requests `claude-sonnet-5-5`, a scorer
-observed on Tessl. Tessl can change models. Check a fresh run when available.
+override, even if other solutions name a judge. A nested run inherits the solution's
+judge when it omits the model. A conflicting model on any nested run requires an override.
+
+With neither variable set, the script requests `claude-sonnet-5-5`, a scorer observed
+on Tessl. Tessl can change models. Check a fresh run when available.
 
 The summary groups scores by the requested judge, the model reported in the Claude
 CLI's `modelUsage` and the evidence for it. The `models` column lists the reported

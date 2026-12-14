@@ -73,6 +73,52 @@ scores are estimates. Claude Code runs the solver with restricted tools and inst
 the skill in the work directory. Tessl controls the hosted environment, grading
 instructions and plugin installation.
 
+## Replay a hosted run
+
+`scripts/replay_hosted.py` downloads the scored solutions of one hosted run, grades each with
+`scripts/local_screen_judge.py` and prints the hosted and local scores side by side, with every
+item where the two grades differ. Use it in two cases:
+
+- Before changing a criterion. Edit `criteria.json`, then replay a run that used the old rubric
+  to see how the edit grades real solutions. The report warns for each scenario whose checklist
+  differs from the rubric stored in the run. A changed `context` gets its own warning. The
+  local judge does not read `context`, so an edit to it alone leaves the judge prompt as it
+  was. The report also warns when `task.md` differs from the hosted task, because the
+  solutions answered the hosted one.
+- After Tessl changes its judge model. Replay a run graded by the old judge with `--judge` set
+  to the new one to see which items the new judge reads differently.
+
+```bash
+python3 scripts/replay_hosted.py "$run_id" --scenario <scenario> --repeats 3
+```
+
+The first argument is a run ID or a saved `tessl eval view --json` report. The script finds
+each scenario by its folder name in `evals/`, `evals-reference/` and `evals-regression/`, and
+skips scenarios this repository no longer has. When the hosted path names
+`evals-reference/` or `evals-regression/` and that suite has the folder, it uses that one.
+`scripts/run_eval_suite.sh` stages every suite under `evals/`, so that path names no suite. If
+two suites then hold the same folder name, the script stops before grading and names both. It
+looks for a folder only when the scenario has a run to grade under the `--scenario` and `--arm`
+filters. When one replay grades the same folder name from two suites, each line and warning
+names the suite, and each suite gets its own summary line.
+Without `--judge` it uses the judge recorded for the solutions it replays and ignores
+`LOCAL_SCREEN_JUDGE`. A grade that the requested judge did not verifiably give is flagged on
+its line and left out of the summary. A `primary` status is an estimate from usage totals.
+The requested model accounts for at least about 90% of the usage, beside a small helper call.
+The replay counts those grades with the `reported` ones and says how many it counted. The
+screen summary still keeps each status in its own row. The script replays only
+completed runs of the `baseline` and `usage-spec` variants. `--repeats` grades each solution
+several times and reports the largest spread. Output goes to a new directory under the system
+temp dir unless `--out` names another one outside the checkout. Each run is staged in
+`<arm>/<scenario>/run-N/` there, which `scripts/local_screen.sh --summary` reads, or in
+`<arm>/<suite>.<scenario>/run-N/` when two suites of the replay share the folder name. A run
+fetched by ID is saved as `report-<run-id>.json`. A reused `--out` stops the replay when a
+file or directory it would write through is a symlink. Use an output directory for one replay
+at a time, and a separate one for each of two replays whose suites hold a folder with the same
+name, because a later replay adds its runs to the folder the earlier one staged. A replay spends
+no Tessl credits. Every grade is one call to the judge model on your Claude login, two when the
+first answer is malformed. `--jobs` sets how many grades run at once, 4 by default.
+
 ## Setup
 
 1. Create an API key at <https://platform.deepseek.com/> and add credit.

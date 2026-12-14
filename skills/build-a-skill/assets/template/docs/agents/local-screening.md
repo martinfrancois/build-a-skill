@@ -129,7 +129,12 @@ What one run does:
    of it, but it can still read any file your account can.
 2. Runs `claude -p --model deepseek-flash` with `ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic`
    and the key from the file, `--max-turns 40`, a 15-minute timeout, JSON output saved as
-   `solver.json`. The solver runs with `--restricted --permission-mode acceptEdits
+   `solver.json`. The runner records the solver's process status in `solver.exit`.
+   A new run needs a zero exit and a completed result with a string message.
+   The message can be empty when the solver wrote files. A timeout, an unfinished
+   or failed response, or a nonzero exit skips grading and excludes the attempt
+   from summaries. Diagnostics omit provider output.
+   Pick a fresh run number with `-s` to retry the solver. The solver runs with `--restricted --permission-mode acceptEdits
    --permission-prompts none`: it has no Bash or web tool, its file tools cannot leave the work
    directory, and anything that would ask for permission is denied. A scenario prompt from an
    untrusted contribution therefore cannot read the key file or any other host file through the
@@ -173,7 +178,10 @@ you want to regrade. This spends one judge call plus a retry for a malformed rep
 Before calling the judge, the script saves any previous assessment as
 `assessment.previous-<id>.json`. Each backup has a unique name. The summary reads
 only `assessment.json`, so a failed regrade leaves the run out of the summary.
-Regrading leaves the solver output intact.
+Regrading leaves the solver output intact. A failed solver attempt stays excluded
+even if an earlier judge saved a score. Older runs without an exit status still
+support grading from saved files with an empty JSON object in `solver.json`.
+Summaries keep older assessment-only exports where no solver record exists.
 
 ```bash
 scenario='evals-reference/<scenario>'

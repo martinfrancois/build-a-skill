@@ -40,12 +40,16 @@ python3 scripts/local_screen_judge.py --judge-model
 ```
 
 The last command prints the requested model without running the judge. An explicit
-`LOCAL_SCREEN_JUDGE` takes priority. Otherwise the script reads
-`assessmentMetadata.scorerModel` across the saved solutions. If the file is unreadable
-or the solutions have no scorer or several different scorers, the screen stops before
-the solver runs. Any scored solution missing its scorer also requires an explicit
-override, even if other solutions name a judge. A nested run inherits the solution's
-judge when it omits the model. A conflicting model on any nested run requires an override.
+`LOCAL_SCREEN_JUDGE` takes priority. Otherwise the script reads the judge of each scored
+run. Tessl reports name it in the run's `score` task under `runMetadata`, as
+`recipe-runner-<model>`, keyed by the run's solution ID. A group's `id` is the solution ID
+of one of its runs, and the group and that run share their judge records. A group-level
+`assessmentMetadata.scorerModel`, where a report has one, covers every run in the group,
+and a run can also carry its own `scorerModel`. Unscored runs are ignored. If the file is
+unreadable or the scored runs name no judge or several different judges, the screen stops
+before the solver runs. Any scored run without a judge record also requires an explicit
+override, even if other runs name a judge. `python3 scripts/local_screen_judge.py --hosted-judges "$LOCAL_SCREEN_TESSL_RUN"`
+prints the judges of the scored runs, comma-separated.
 
 With neither variable set, the script requests `claude-sonnet-5-5`, a scorer observed
 on Tessl. Tessl can change models. Check a fresh run when available.

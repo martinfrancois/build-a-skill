@@ -1,0 +1,150 @@
+import io
+import json
+import os
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+
+CHECKLIST = [{"name": "Checks input", "max_score": 1}, {"name": "Keeps behavior", "max_score": 79}]
+GRADES = [
+    {**CHECKLIST[0], "score": 1, "reasoning": "Checks the input first."},
+    {**CHECKLIST[1], "score": 78, "reasoning": "Misses one case."},
+]
+
+
+def reply(grades):
+    return json.dumps({"result": json.dumps(grades)})
+
+
+class LocalJudgeTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.run_dir = self.root / "baseline" / "example" / "run-1"
+        (self.run_dir / "work").mkdir(parents=True)
+        (self.run_dir / "solver.json").write_text("{}")
+        (self.root / "task.md").write_text("Check inputs.")
+        (self.root / "criteria.json").write_text(json.dumps({"checklist": CHECKLIST}))
+        self.assessment = self.run_dir / "assessment.json"
+
+    def grade(self, *outputs):
+        args = ["scripts/local_screen_judge.py", str(self.root), str(self.run_dir)]
+        replies = [subprocess.CompletedProcess([], 0, stdout=out) for out in outputs]
+        self.console = io.StringIO()
+        with patch.dict(os.environ, {"DEEPSEEK_API_KEY_FILE": str(self.root / "missing-key")}), \
+                patch.object(sys, "argv", args), redirect_stdout(self.console), \
+                patch("subprocess.run", side_effect=replies) as self.judge:
+            runpy.run_path(args[0])
+
+    def summary(self):
+        return subprocess.check_output(
+            ["bash", "scripts/local_screen.sh", "--summary"],
+            env={**os.environ, "LOCAL_SCREEN_OUT": str(self.root)}, text=True,
+        )
+
+    def test_percentages_round_down_in_the_console_and_summary(self):
+        for points, percent in [(79, 98), (78, 97), (38, 47), (35, 43), (80, 100)]:
+            with self.subTest(points=points):
+                self.grade(reply([GRADES[0], {**GRADES[1], "score": points - 1}]))
+                self.assertIn(f"{points}/80 ({percent}%)", self.console.getvalue())
+                summary = self.summary()
+                self.assertIn(f"mean={percent}\tmin={percent}\tmax={percent}", summary)
+
+    def test_summary_and_judge_agree_at_a_fractional_boundary(self):
+        points = [14.8, 15, 15, 10, 14.6, 14.6, 10, 4]
+        limits = [15, 15, 15, 10, 15, 15, 10, 5]
+        checklist = [{"name": f"Item {i}", "max_score": limit} for i, limit in enumerate(limits)]
+        (self.root / "criteria.json").write_text(json.dumps({"checklist": checklist}))
+        self.grade(reply([{**item, "score": score, "reasoning": "Example."} for item, score in zip(checklist, points)]))
+        self.assertIn("(98%)", self.console.getvalue())
+        self.assertIn("mean=98\tmin=98\tmax=98", self.summary())
+
+    def test_malformed_legacy_record_does_not_hide_valid_runs(self):
+        self.grade(reply(GRADES))
+        path = self.run_dir.parent / "run-2"
+        path.mkdir()
+        (path / "assessment.json").write_text('{"assessmentResults": [], "judge": "haiku"}')
+        result = subprocess.run(
+            ["bash", "scripts/local_screen.sh", "--summary"],
+            env={**os.environ, "LOCAL_SCREEN_OUT": str(self.root)}, text=True, capture_output=True, check=True,
+        )
+        self.assertIn("run-2/assessment.json", result.stderr)
+        self.assertIn("runs=1\tmean=98", result.stdout)
+        self.assertNotIn("legacy", result.stdout)
+
+    def test_summary_averages_the_displayed_scores_without_rounding_to_perfect(self):
+        for number, score in enumerate([100, 99.8], 1):
+            path = self.run_dir.parent / f"run-{number}"
+            path.mkdir(exist_ok=True)
+            data = {"assessmentResults": [{**GRADES[0], "score": score, "max_score": 100}]}
+            (path / "assessment.json").write_text(json.dumps(data))
+        summary = self.summary()
+        self.assertIn("mean=99.5\tmin=99\tmax=100", summary)
+
+    def test_summary_keeps_judges_and_scorer_versions_separate(self):
+        for number, (judge, version) in enumerate([("haiku", None), ("haiku", "1"), ("other", "1")], 1):
+            path = self.run_dir.parent / f"run-{number}"
+            path.mkdir(exist_ok=True)
+            data = {"assessmentResults": GRADES, "judge": judge}
+            if version:
+                data["scorerVersion"] = version
+            (path / "assessment.json").write_text(json.dumps(data))
+        summary = self.summary()
+        self.assertEqual(summary.count("runs=1"), 3)
+        for label in ("judge=haiku\tscorer=legacy", "judge=haiku\tscorer=1", "judge=other\tscorer=1"):
+            self.assertIn(label, summary)
+
+    def test_regrading_reuses_solver_output_and_takes_the_current_scorer_version(self):
+        model = {"status": "matched", "deepseek": "one", "tessl": "one"}
+        (self.run_dir / "solver-model.json").write_text(json.dumps(model))
+        self.assessment.write_text('{"judge":"old"}')
+        self.grade(reply(GRADES))
+        saved = json.loads(self.assessment.read_text())
+        self.assertEqual(saved["solverModel"], model)
+        self.assertEqual(saved["judge"], "haiku")
+        self.assertTrue(saved["scorerVersion"])
+        self.assertEqual((self.run_dir / "solver.json").read_text(), "{}")
+
+    def test_malformed_grade_gets_one_retry_and_only_valid_scores_are_saved(self):
+        valid = [{**GRADES[0], "score": 0.5}, GRADES[1]]
+        self.grade(reply(GRADES[:1]), reply([{**valid[0], "total": 100}, GRADES[1]]))
+        self.assertEqual(self.judge.call_count, 2)
+        self.assertEqual(json.loads(self.assessment.read_text())["assessmentResults"], valid)
+
+    def test_failed_regrades_preserve_prior_results_outside_the_summary(self):
+        for judge in ("old", "other"):
+            self.assessment.write_text(json.dumps({"judge": judge, "assessmentResults": GRADES}))
+            with self.assertRaisesRegex(SystemExit, "invalid judge reply"):
+                self.grade(reply([]), reply([]))
+            self.assertFalse(self.assessment.exists())
+            self.assertEqual(self.summary(), "")
+        backups = self.run_dir.glob("assessment.previous-*.json")
+        self.assertEqual({json.loads(path.read_text())["judge"] for path in backups}, {"old", "other"})
+
+    def test_invalid_replies_never_create_an_assessment(self):
+        invalid = [
+            "broken", "null", "{}", '{"result":null}', '{"result":"```"}',
+            reply([]), reply(GRADES[:1]), reply(GRADES * 2), reply(GRADES[::-1]),
+            reply([None, GRADES[1]]), reply([GRADES[0], GRADES[0]]),
+        ]
+        for field, values in {
+            "name": ["unrelated"],
+            "max_score": [True, "1", 2, 0, float("inf")],
+            "score": [None, True, "1", -1, 2, 10**500, float("nan"), float("inf")],
+            "reasoning": [None, 1, "", "  "],
+        }.items():
+            invalid.append(reply([{k: v for k, v in GRADES[0].items() if k != field}, GRADES[1]]))
+            invalid.extend(reply([{**GRADES[0], field: value}, GRADES[1]]) for value in values)
+        for response in invalid:
+            with self.subTest(response=response):
+                with self.assertRaisesRegex(SystemExit, "invalid judge reply"):
+                    self.grade(response, response)
+                self.assertEqual(self.judge.call_count, 2)
+                self.assertFalse(self.assessment.exists())

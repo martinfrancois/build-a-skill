@@ -1,0 +1,1 @@
+../skills/build-a-skill/assets/template/scripts/check_screen_model.py

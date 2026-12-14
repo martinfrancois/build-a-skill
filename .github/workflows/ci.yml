@@ -28,6 +28,9 @@ jobs:
         with:
           version: "0.128.0"
 
+      - name: Check local solver selection
+        run: python3 -m unittest discover -s tests
+
       - name: Validate eval criteria
         run: python3 scripts/validate_eval_criteria.py evals evals-reference evals-regression
 

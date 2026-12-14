@@ -23,9 +23,13 @@ Changing the `build-a-skill` skill, its references, or the template it copies.
   manifests. A change to how a produced repository should work goes into the template, not into
   the skill text. The template's `AGENTS.md` and `CLAUDE.md` are the entry points of the
   repositories it produces; while working on this repository, the rules here win.
+- Check Tessl's dated solver revision against DeepSeek's current alias before local runs.
+  Require a match by default. Only use a verified newer revision of the same model with
+  explicit approval, and keep its approximate results separate in both arms.
 - Local checks before committing, all free:
 
   ```bash
+  python3 -m unittest discover -s tests
   tessl skill lint .
   tessl plugin lint .
   python3 -m py_compile skills/build-a-skill/assets/template/scripts/*.py

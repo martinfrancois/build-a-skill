@@ -67,7 +67,10 @@ conversation or its transcript.
 8. **Prove it, with a stop rule** ([replay-and-prove.md](references/replay-and-prove.md)).
    - Ask the user once: screen locally first (`./scripts/local_screen.sh`, needs a DeepSeek API
      key, saves Tessl credits), or go straight to hosted Tessl runs. Follow their choice, and
-     report local numbers as local screening results, never as hosted scores.
+     report local scores separately. Check the full solver revision before either arm.
+     Use a newer revision only with explicit approval and label those results approximate.
+     If the script cannot verify the match or the approved upgrade, skip local runs and
+     report why. Continue hosted checks when authorized and available.
    - For hosted runs, link the repository first: `tessl project create <name> --workspace
      <workspace>` (ask the user for the workspace). Keep going past the monthly allowance; stop
      only when `tessl org usage --json` shows `credits.blocked` true or Tessl refuses a run,

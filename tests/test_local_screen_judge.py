@@ -357,6 +357,38 @@ class LocalJudgeTest(unittest.TestCase):
         backups = self.run_dir.glob("assessment.previous-*.json")
         self.assertEqual({json.loads(path.read_text())["judge"] for path in backups}, {"old", "other"})
 
+    def test_an_invalid_checklist_retires_the_previous_grade(self):
+        self.assessment.write_text(json.dumps({"judge": "old", "assessmentResults": GRADES}))
+        (self.root / "criteria.json").write_text(json.dumps({"checklist": []}))
+        with self.assertRaisesRegex(SystemExit, "nonempty checklist"):
+            self.grade()
+        self.assertFalse(self.assessment.exists())
+        self.assertEqual(self.summary(), "")
+
+    def test_malformed_criteria_retire_the_previous_grade(self):
+        self.assessment.write_text(json.dumps({"judge": "old", "assessmentResults": GRADES}))
+        (self.root / "criteria.json").write_text("{")
+        with self.assertRaises(ValueError):
+            self.grade()
+        self.assertFalse(self.assessment.exists())
+        self.assertEqual(self.summary(), "")
+
+    def test_an_unreadable_work_file_retires_the_previous_grade(self):
+        self.assessment.write_text(json.dumps({"judge": "old", "assessmentResults": GRADES}))
+        unreadable = self.run_dir / "work" / "Main.java"
+        unreadable.write_text("class Main {}")
+        read_text = Path.read_text
+
+        def refuse(path, *args, **kwargs):
+            if path == unreadable:
+                raise PermissionError(f"cannot read {path}")
+            return read_text(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", refuse), self.assertRaises(PermissionError):
+            self.grade()
+        self.assertFalse(self.assessment.exists())
+        self.assertEqual(self.summary(), "")
+
     def test_invalid_replies_never_create_an_assessment(self):
         invalid = [
             "broken", "null", "{}", '{"result":null}', '{"result":"```"}',

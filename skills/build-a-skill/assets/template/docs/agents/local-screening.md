@@ -183,9 +183,11 @@ message adds `+message` to the version. Compare runs within a group.
 Use the same task, criteria and solver files. Run this from the repository root after
 setting `scenario` to the original scenario directory. Select the arm and run number
 you want to regrade. This spends one judge call plus a retry for a malformed reply.
-Before calling the judge, the script saves any previous assessment as
-`assessment.previous-<id>.json`. Each backup has a unique name. The summary reads
-only `assessment.json`, so a failed regrade leaves the run out of the summary.
+Once the solver output passes its check, and before the script selects the judge or reads
+the key, the agent's files, the task or the criteria, it saves any previous assessment as
+`assessment.previous-<id>.json`. Each backup has a unique name. The summary reads only
+`assessment.json`, so a failed regrade leaves the run out of the summary, even when it
+fails on a broken `criteria.json` or an unreadable file.
 Regrading leaves the solver output intact. A failed solver attempt stays excluded
 even if an earlier judge saved a score. Older runs without an exit status still
 support grading from saved files with an empty JSON object in `solver.json`.

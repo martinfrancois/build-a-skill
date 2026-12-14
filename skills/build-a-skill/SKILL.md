@@ -68,6 +68,8 @@ conversation or its transcript.
    - Ask the user once: screen locally first (`./scripts/local_screen.sh`, needs a DeepSeek API
      key, saves Tessl credits), or go straight to hosted Tessl runs. Follow their choice, and
      report local scores separately. Check the full solver revision before either arm.
+     Use the judge from a recent saved Tessl run when available. Check the model the
+     CLI reports before comparing results. Flag any uncertainty.
      Use a newer revision only with explicit approval and label those results approximate.
      If the script cannot verify the match or the approved upgrade, skip local runs and
      report why. Continue hosted checks when authorized and available.

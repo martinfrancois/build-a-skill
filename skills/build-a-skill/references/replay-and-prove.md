@@ -79,6 +79,13 @@ earlier runs.
 The template includes `scripts/local_screen.sh`. It needs a DeepSeek key in
 `~/deepseek-api-key` and a Claude login for the judge. Keep the key private.
 
+If a recent hosted run exists, save `tessl eval view "$run_id" --json` outside the
+solver work directory and set `LOCAL_SCREEN_TESSL_RUN` to its path. The screen requests
+the judge named in the saved solutions. An explicit `LOCAL_SCREEN_JUDGE` takes priority.
+Check the selection with `python3 scripts/local_screen_judge.py --judge-model`.
+Report differences or uncertain judge identities from the summary. Compare only runs
+that share the same reported judge, evidence and scorer version.
+
 Before each run the script compares the full default from `tessl eval run --list-agents`
 with the revision behind `deepseek-flash`. A matching family name alone tells you too little.
 When the user has approved a newer revision, prefix both screening commands with

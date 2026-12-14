@@ -25,8 +25,8 @@ opening pull requests.
   ([prices](../../README.md#credits)). Before the first hosted run, ask the user once which way
   to go, and follow the answer:
   - Run the [local screen](local-screening.md) with DeepSeek Flash. It
-    needs a DeepSeek API key in `~/deepseek-api-key`, costs one to two cents a run, and saves
-    Tessl credits.
+    needs a DeepSeek API key in `~/deepseek-api-key` and a Claude login for the judge.
+    It saves Tessl credits. Check both models before committing to a batch.
   - Go straight to hosted Tessl runs.
 - Spending past Tessl's monthly allowance is fine, so `credits.overLimit: true` is no reason to
   stop or switch. Hosted runs stop only when `tessl org usage --json` shows

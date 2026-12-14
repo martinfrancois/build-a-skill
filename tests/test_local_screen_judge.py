@@ -18,12 +18,15 @@ GRADES = [
 ]
 
 
-def reply(grades):
-    return json.dumps({"result": json.dumps(grades)})
+def reply(grades, usage=None):
+    return json.dumps({"result": json.dumps(grades), "modelUsage": usage})
 
 
 class LocalJudgeTest(unittest.TestCase):
     def setUp(self):
+        env = patch.dict(os.environ, {"LOCAL_SCREEN_TESSL_RUN": "", "LOCAL_SCREEN_JUDGE": ""})
+        env.start()
+        self.addCleanup(env.stop)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -48,6 +51,102 @@ class LocalJudgeTest(unittest.TestCase):
             ["bash", "scripts/local_screen.sh", "--summary"],
             env={**os.environ, "LOCAL_SCREEN_OUT": str(self.root)}, text=True,
         )
+
+    def saved_run(self, *models):
+        source = self.root / "run.json"
+        scenarios = [{
+            "solutions": [{"assessmentMetadata": {"scorerModel": model}} for model in models]
+        }]
+        source.write_text(json.dumps({"data": {"attributes": {"scenarios": scenarios}}}))
+        return str(source)
+
+    def test_saved_run_selects_judge_without_giving_it_tools_or_the_run(self):
+        model = "claude-sonnet-5"
+        source = self.saved_run(model, model, None)
+        with patch.dict(os.environ, {"LOCAL_SCREEN_TESSL_RUN": source}):
+            self.grade(reply(GRADES, {model: {"outputTokens": 80}}))
+        command = self.judge.call_args.args[0]
+        self.assertEqual(command[command.index("--model") + 1], model)
+        self.assertEqual(command[command.index("--tools") + 1], "")
+        self.assertIn("--strict-mcp-config", command)
+        self.assertIn("--disable-slash-commands", command)
+        self.assertNotIn("scorerModel", self.judge.call_args.kwargs["input"])
+        saved = json.loads(self.assessment.read_text())
+        self.assertEqual((saved["judge"], saved["judgeReported"], saved["judgeStatus"]),
+                         (model, model, "reported"))
+
+    def test_explicit_override_wins_and_missing_usage_stays_unknown(self):
+        with patch.dict(os.environ, {"LOCAL_SCREEN_TESSL_RUN": "missing.json", "LOCAL_SCREEN_JUDGE": "deepseek-flash"}):
+            self.grade(reply(GRADES))
+        saved = json.loads(self.assessment.read_text())
+        self.assertEqual(saved["judge"], "deepseek-flash")
+        self.assertEqual((saved["judgeReported"], saved["judgeStatus"]), ("unknown", "unknown"))
+
+    def test_judge_override_preserves_long_context_alias(self):
+        with patch.dict(os.environ, {"LOCAL_SCREEN_JUDGE": "sonnet[1m]"}):
+            self.grade(reply(GRADES))
+        command = self.judge.call_args.args[0]
+        self.assertEqual(command[command.index("--model") + 1], "sonnet[1m]")
+
+    def test_invalid_saved_runs_stop_before_dispatch(self):
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        (self.root / "skills" / "example").mkdir(parents=True)
+        for name in ("local_screen.sh", "local_screen_judge.py"):
+            (scripts / name).write_bytes(Path("scripts", name).read_bytes())
+        (scripts / "check_screen_model.py").write_text("raise SystemExit('solver started')")
+        key = self.root / "key"
+        key.write_text("dummy")
+        for models in [(), (None,), ("claude-one", "claude-two"), ("--option",)]:
+            with self.subTest(models=models):
+                env = {**os.environ, "LOCAL_SCREEN_TESSL_RUN": self.saved_run(*models),
+                       "DEEPSEEK_API_KEY_FILE": str(key), "LOCAL_SCREEN_OUT": str(self.root)}
+                result = subprocess.run(["bash", scripts / "local_screen.sh", self.root],
+                                        env=env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("solver started", result.stderr)
+                self.assertRegex(result.stderr, "LOCAL_SCREEN_JUDGE")
+                self.assertFalse((self.root / "claude-config").exists())
+
+    def test_mixed_run_with_a_missing_scorer_requires_override(self):
+        for scored in ({"assessmentResults": GRADES}, {"score": 0}, {"runs": [{"score": 0}]}):
+            with self.subTest(scored=scored):
+                source = Path(self.saved_run("claude-sonnet-5-5"))
+                data = json.loads(source.read_text())
+                data["data"]["attributes"]["scenarios"].append({"solutions": [scored]})
+                source.write_text(json.dumps(data))
+                with patch.dict(os.environ, {"LOCAL_SCREEN_TESSL_RUN": str(source)}):
+                    with self.assertRaisesRegex(SystemExit, "LOCAL_SCREEN_JUDGE"):
+                        self.grade()
+                    self.judge.assert_not_called()
+                    with patch.dict(os.environ, {"LOCAL_SCREEN_JUDGE": "haiku"}):
+                        self.grade(reply(GRADES))
+                    self.assertEqual(json.loads(self.assessment.read_text())["judge"], "haiku")
+
+    def test_usage_evidence_stays_separate_in_summaries(self):
+        model = "claude-sonnet-5-5"
+        primary = {"outputTokens": 100, "costUSD": 1}
+        cases = [
+            ({model: primary}, model, "reported"),
+            ({"other": primary}, "other", "different"),
+            ({model: primary, "helper": {"outputTokens": 5, "costUSD": 0.03}}, model, "primary"),
+            ({model: primary, "other": primary}, "unknown", "unknown"),
+            ({"other": primary, "third": primary}, "unknown", "unknown"),
+            (None, "unknown", "unknown"),
+        ]
+        for i, (usage, reported, status) in enumerate(cases, 1):
+            with self.subTest(usage=usage):
+                self.grade(reply(GRADES, usage))
+                saved = json.loads(self.assessment.read_text())
+                self.assertEqual((saved["judgeReported"], saved["judgeStatus"]), (reported, status))
+                path = self.run_dir.parent / f"run-{i + 1}"
+                path.mkdir()
+                self.assessment.rename(path / "assessment.json")
+        summary = self.summary()
+        self.assertEqual(summary.count("runs=1"), len(cases))
+        self.assertIn("models=other,third", summary)
+        self.assertIn(f"models={model},other", summary)
+        self.assertIn("models=?", summary)
 
     def test_percentages_round_down_in_the_console_and_summary(self):
         for points, percent in [(79, 98), (78, 97), (38, 47), (35, 43), (80, 100)]:
@@ -108,7 +207,7 @@ class LocalJudgeTest(unittest.TestCase):
         self.grade(reply(GRADES))
         saved = json.loads(self.assessment.read_text())
         self.assertEqual(saved["solverModel"], model)
-        self.assertEqual(saved["judge"], "haiku")
+        self.assertEqual(saved["judge"], "claude-sonnet-5-5")
         self.assertTrue(saved["scorerVersion"])
         self.assertEqual((self.run_dir / "solver.json").read_text(), "{}")
 

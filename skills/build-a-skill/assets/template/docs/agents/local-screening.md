@@ -147,7 +147,8 @@ What one run does:
    copied it anywhere. The judge runs in an empty directory with tools, MCP servers,
    slash commands and auto-memory disabled. It uses `--setting-sources local` to keep
    your settings out of grading. It uses your regular Claude login and saves
-   the item scores as `assessment.json` in the same shape as one Tessl solution. The agent's
+   the item scores as `assessment.json` in the same shape as one Tessl solution, with the
+   percentage in `score`. The agent's
    final message is left out, because Tessl's judge grades only the files: a task that asks for
    an explanation is only satisfied by an explanation in a file. Set
    `LOCAL_SCREEN_JUDGE_MESSAGE=1` to include the message when comparing with an older run. The
@@ -163,6 +164,9 @@ maximum, a score between zero and that maximum, and a reason. A malformed reply 
 one retry. If both replies fail validation, grading stops without writing a new assessment.
 
 Each run rounds its percentage down. For example, 79 out of 80 displays as 98%.
+The script computes it as Tessl does, `int(earned / maximum * 100)` in floating point,
+so 58 out of 100 displays as 57%. Scorer versions before 3 floored the exact quotient, so
+the summary keeps showing their 58 out of 100 as 58%.
 The summary averages the displayed percentages, so 99% and 100% give a mean of 99.5%.
 Each assessment records the judge and `scorerVersion`. The summary separates these
 groups and labels older assessments without a version as `legacy`. It reports malformed

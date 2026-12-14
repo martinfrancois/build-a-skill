@@ -27,7 +27,9 @@ from pathlib import Path
 from uuid import uuid4
 
 # Bump this when changing the grading instructions or scoring rules.
-SCORER_VERSION = "2"
+SCORER_VERSION = "3"
+# Earlier versions floored the exact quotient. Their records keep that percentage in summaries.
+TESSL_PERCENT_SINCE = 3
 
 # Observed in Tessl assessments. A saved run takes precedence over this default.
 DEFAULT_JUDGE = "claude-sonnet-5-5"
@@ -119,10 +121,18 @@ def validate_grades(results, expected=None):
 
 
 def totals(results):
-    # Binary floating point can move a whole percentage just below the floor.
     earned = sum(Decimal(str(item["score"])) for item in results)
     maximum = sum(Decimal(str(item["max_score"])) for item in results)
-    return earned, maximum, int(100 * earned // maximum)
+    # Tessl truncates the float product, so 58/100 is 57.
+    return earned, maximum, int(float(earned) / float(maximum) * 100)
+
+
+def recorded_percent(results, version):
+    earned, maximum, percent = totals(results)
+    number = re.match(r"\d+", version)
+    if number and int(number[0]) >= TESSL_PERCENT_SINCE:
+        return percent
+    return int(100 * earned // maximum)
 
 
 def read_solver(run_dir, *, summary=False):
@@ -173,7 +183,7 @@ def summarize(out):
                    ",".join(sorted(models)) or "?")
             if not all(isinstance(field, str) for field in key):
                 raise ValueError("invalid model or scorer metadata")
-            groups[key].append(totals(results)[2])
+            groups[key].append(recorded_percent(results, key[5]))
         except (OSError, ValueError) as error:
             print(f"Skipping {path}: {error}", file=sys.stderr)
     for (name, status, local, hosted, judge, version, reported, evidence, models), scores in groups.items():
@@ -302,7 +312,9 @@ for attempt in range(2):
 if evidence != "reported":
     print(f"Judge requested {judge_model}, reported {reported} ({evidence}).", file=sys.stderr)
 
+earned, maximum, percent = totals(results)
 assessment = {
+    "score": percent,
     "judgeModels": models,
     "judgeReported": reported,
     "judgeStatus": evidence,
@@ -315,7 +327,6 @@ model_file = run_dir / "solver-model.json"
 if model_file.exists():
     assessment["solverModel"] = json.loads(model_file.read_text())
 assessment_path.write_text(json.dumps(assessment, indent=2) + "\n")
-earned, maximum, percent = totals(results)
 status = assessment.get("solverModel", {}).get("status", "unverified")
 print(f"[local {status}] [judge {reported} ({evidence})] {scenario_dir.name} {run_dir.name}: {earned}/{maximum} ({percent}%)")
 for item in results:

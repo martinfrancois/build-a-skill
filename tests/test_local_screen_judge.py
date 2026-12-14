@@ -229,6 +229,24 @@ class LocalJudgeTest(unittest.TestCase):
         result = self.hosted_judges([{"id": "one", "assessmentResults": GRADES, "runs": runs}], metadata)
         self.assertEqual((result.returncode, result.stdout), (0, "judge\n"), result.stderr)
 
+    def test_judge_filters_files_by_their_path_inside_the_work_directory(self):
+        # An output directory under a .claude folder must not hide the agent's files.
+        self.run_dir = self.root / ".claude" / "out" / "run-1"
+        self.assessment = self.run_dir / "assessment.json"
+        work = self.run_dir / "work"
+        for name, text in {"Main.java": "agent-main", "docs/CLAUDE.md": "agent-notes",
+                           "CLAUDE.md": "harness-rules", ".claude/skills/rules.md": "installed-skill",
+                           "big.txt": "oversized" + " " * 60000}.items():
+            (work / name).parent.mkdir(parents=True, exist_ok=True)
+            (work / name).write_text(text)
+        (self.run_dir / "solver.json").write_text("{}")
+        self.grade(reply(GRADES))
+        prompt = self.judge.call_args.kwargs["input"]
+        self.assertIn("agent-main", prompt)
+        self.assertIn("agent-notes", prompt)
+        for hidden in ("harness-rules", "installed-skill", "oversized"):
+            self.assertNotIn(hidden, prompt)
+
     def test_usage_evidence_stays_separate_in_summaries(self):
         model = "claude-sonnet-5-5"
         primary = {"outputTokens": 100, "costUSD": 1}

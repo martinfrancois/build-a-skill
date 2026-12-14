@@ -34,6 +34,7 @@ TESSL_PERCENT_SINCE = 3
 
 # Observed in Tessl assessments. A saved run takes precedence over this default.
 DEFAULT_JUDGE = "claude-sonnet-5-5"
+MAX_FILE_BYTES = 60000
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:_/@+-]*(?:\[1m\])?")
 
 
@@ -181,6 +182,16 @@ def recorded_percent(results, version):
     return int(100 * earned // maximum)
 
 
+def graded_file(path, work):
+    # CLAUDE.md is the harness's copy of the rules bundle, not the agent's work.
+    # A symlink could point at a file outside the work directory, so none is read.
+    # Only the path inside the work directory counts: the output directory may sit under .claude/.
+    relative = path.relative_to(work)
+    return (not path.is_symlink() and path.is_file() and path.suffix != ".class"
+            and not {".claude", ".git"} & set(relative.parts) and relative != Path("CLAUDE.md")
+            and path.stat().st_size <= MAX_FILE_BYTES)
+
+
 def read_solver(run_dir, *, summary=False):
     status = run_dir / "solver.exit"
     output = run_dir / "solver.json"
@@ -274,11 +285,7 @@ key_file = Path(os.environ.get("DEEPSEEK_API_KEY_FILE", Path.home() / "deepseek-
 secret = key_file.read_text().strip() if key_file.is_file() else ""
 files = []
 for path in sorted(work.rglob("*")):
-    # CLAUDE.md is the harness's copy of the rules bundle, not the agent's work.
-    # A symlink could point at a file outside the work directory, so none is read.
-    if path.is_symlink() or not path.is_file() or path.suffix == ".class" or {".claude", ".git"} & set(path.parts) or path.name == "CLAUDE.md":
-        continue
-    if path.stat().st_size > 60000:
+    if not graded_file(path, work):
         continue
     text = path.read_text(errors="replace").replace("\x00", "")
     if secret:

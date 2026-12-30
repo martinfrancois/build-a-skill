@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a bug in the skill, its scripts or the template.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Leave out secrets, tokens and private paths from transcripts and logs.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you ran and in which order.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Commit or version, agent/harness (for example Claude Code or Codex), operating system and Python version.

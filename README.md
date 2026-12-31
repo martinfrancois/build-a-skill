@@ -65,10 +65,14 @@ doing them by hand.
 
 Hosted evals use Tessl credits: as of October 2026, Free includes 1,000 per calendar month and a
 paired scenario costs 20; since November 2026 a quality review costs 10. The skill checks the
-balance with `tessl org usage --json` before every hosted run, the review included, spends
-credits in order (targeted scenarios, then suites), and stops at the first stage that is not
-clean. When the month's credits are used up it runs the scenarios locally against the same
-model for a cent or two each instead.
+balance with `tessl org usage --json` before every hosted run, the review included. Before the
+first hosted run it asks once whether to screen locally first with DeepSeek Flash or go straight
+to hosted Tessl runs. Hosted runs spend credits in order (quality review, then targeted
+scenarios, then suites) and stop at the first stage that is not clean. Going past the
+1,000-credit monthly allowance is fine: `credits.overLimit` turning true neither stops hosted
+runs nor switches to the local screen on its own. Hosted runs stop only when `credits.blocked`
+is true or Tessl refuses a run; then the skill offers the local screen, which runs the scenarios
+locally against the same model for a cent or two each.
 
 ## License
 
